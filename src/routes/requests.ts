@@ -8,7 +8,7 @@ import { notifyUserRequestCount, sendMessageToUser } from '../lib/websocket';
 const router = express.Router();
 
 router.post("/requests", authenticateToken, async (req: Request, res: Response): Promise<any> => {
-  let { managerId, type, dates } = req.body;
+  let { managerId, type, dates, userId } = req.body;
   if (!managerId || !type || !dates) {
     return res.status(400).json({ error: 'Missing required fields' });
   }
@@ -26,6 +26,16 @@ router.post("/requests", authenticateToken, async (req: Request, res: Response):
 
     if (!user) return res.status(401).json({ error: 'User not found' });
 
+    // An admin can submit a request in another user's name
+    if (userId && userId !== user.id) {
+      if (user.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+
+      const target = await prisma.user.findUnique({ where: { id: userId } });
+      if (!target || target.email.split('@')[1] !== user.email.split('@')[1]) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+      user = target;
+    }
 
     let manager = await prisma.user.findUnique({
       where: {
@@ -56,7 +66,7 @@ router.post("/requests", authenticateToken, async (req: Request, res: Response):
     checkManagerAndSendEmail(manager, user, dates);
 
     notifyUserRequestCount(manager.id);
-    sendMessageToUser(manager.id, { type: "kerelmek_new_notification", message: reqUser.name })
+    sendMessageToUser(manager.id, { type: "kerelmek_new_notification", message: user.name })
 
     res.json(newRequest);
   } catch (error) {
